@@ -61,10 +61,16 @@ function offline(status = 503) {
   return new Response('离线且无缓存', {status, headers: {'Content-Type':'text/plain; charset=utf-8'}});
 }
 
-// A cache write failure (e.g. quota) must never discard a usable network response.
-function remember(cache, req, r) {
-  if (!cache || !storable(r)) return Promise.resolve();
-  return cache.put(req, r.clone()).catch(() => {});
+// Runtime cache failures are recoverable. Install still requires a complete snapshot.
+async function cached(cache, req, options) {
+  try { return await cache?.match(req, options); }
+  catch { return undefined; }
+}
+
+async function remember(cache, req, r) {
+  if (!cache || !storable(r)) return;
+  try { await cache.put(req, r.clone()); }
+  catch { /* A usable response is still available to the page. */ }
 }
 
 async function page(req, cache, keep) {
@@ -73,14 +79,14 @@ async function page(req, cache, keep) {
   try {
     const r = await fetch(req, {signal: ctrl.signal});
     if (r.status >= 500) {
-      const saved = await cache?.match(req, {ignoreSearch:true});
+      const saved = await cached(cache, req, {ignoreSearch:true});
       if (saved) return saved;
     }
     keep(remember(cache, req, r));
     return r;
   } catch {
-    return await cache?.match(req, {ignoreSearch:true}) ||
-           await cache?.match('./index.html') || offline();
+    return await cached(cache, req, {ignoreSearch:true}) ||
+           await cached(cache, './index.html') || offline();
   } finally {
     clearTimeout(timer);
   }
@@ -101,7 +107,7 @@ self.addEventListener('fetch', e => {
     if (req.mode === 'navigate' || /\.html?$|\/$/i.test(u.pathname)) {
       return page(req, cache, keep);
     }
-    const saved = await cache?.match(req);
+    const saved = await cached(cache, req);
     const versioned = u.search === VERSION && /\/(app\.js|data\/(decks|cards\/[\w-]+)\.json)$/.test(u.pathname);
     // Immutable boot assets are refreshed by the next versioned install.
     if (saved && versioned) return saved;
