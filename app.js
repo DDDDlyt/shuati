@@ -808,7 +808,7 @@ function checkInput(){
 function markCard(st, unverified){
   const c=Q[qi];
   const prev=cst(c.id);
-  applyScore(c.id, st>0, st===2, !!unverified);
+  applyScore(c.id, st===1, st===2, !!unverified);
   if(todayCounted){
     if(prev.st===0){ todayCounted.new++; S.todayNew=(S.todayNew||0)+1; }
     else { todayCounted.rev++; S.todayRev=(S.todayRev||0)+1; }
@@ -928,19 +928,34 @@ function nextDue(lv){
 /* ok=答对/认识；fuzzy=模糊 */
 function applyScore(id, ok, fuzzy, unverified){
   const prev=cst(id);
+  const passed=Boolean(ok && !fuzzy);
+  const td=today();
   let lv=prev.lv||0;
+  let lvDay=prev.lvDay||null;
   // 没先回忆就点"会"：lv 封顶 4（7 天后再见一次），不给 60/120 天的信任
   const cap = unverified ? 4 : IV.length-1;
-  if(fuzzy)            lv=Math.max(0, lv-1);
-  else if(ok)          lv=Math.min(lv+1, cap);
-  else                 lv=0;
+  if(fuzzy){
+    lv=Math.max(0, lv-1);
+  }else if(passed){
+    // 同一张卡同一天最多升级一次，避免短时间内连点把间隔飙到 120 天
+    if(prev.lvDay===td){
+      lv=prev.lv||0;
+    }else{
+      lv=Math.min(lv+1, cap);
+      lvDay=td;
+    }
+  }else{
+    lv=0;
+  }
+  const due=(passed && prev.lvDay===td && prev.due && prev.due>td) ? prev.due : nextDue(lv);
   setCard(id, {
-    st: fuzzy?2:(ok?1:-1),
-    hit: ok?(prev.hit||0)+1:0,
+    st: fuzzy?2:(passed?1:-1),
+    hit: passed?(prev.hit||0)+1:0,
     /* v25：累计错误计数（答对一次减一，自己会好）——顽固卡靠它认人 */
-    w: ok ? Math.max(0,(prev.w||0)-1) : (fuzzy ? (prev.w||0) : (prev.w||0)+1),
+    w: passed ? Math.max(0,(prev.w||0)-1) : (fuzzy ? (prev.w||0) : (prev.w||0)+1),
     lv: lv,
-    due: nextDue(lv),
+    lvDay: lvDay,
+    due: due,
     fav: prev.fav||0
   });
   markStudied();
@@ -3262,7 +3277,7 @@ function leechSkip(id){
   var d=new Date(); d.setDate(d.getDate()+30);
   var k=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
   var prev=cst(id);
-  setCard(id, {st:prev.st, hit:prev.hit||0, lv:0, due:k, fav:prev.fav||0, w:0, g:0});
+  setCard(id, {st:prev.st, hit:prev.hit||0, lv:0, lvDay:null, due:k, fav:prev.fav||0, w:0, g:0});
   toast('已压到 30 天后，这一个月先不烦你');
   renderStat();
 }
